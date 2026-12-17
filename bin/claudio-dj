@@ -1,0 +1,72 @@
+#!/bin/bash
+# Claudio DJ steuern: start | stop | restart | status | demo | build | auto on | auto off
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+BIN="$DIR/bin/ClaudioDJ"
+SRC="$DIR/src/main.swift"
+STATE="$HOME/.claudio_dj"
+PIDF="$STATE/pid"
+LABEL="ch.claudio.dj"
+AGENT="$HOME/Library/LaunchAgents/$LABEL.plist"
+DOMAIN="gui/$(id -u)"
+
+build() {
+  echo "🔨 Baue ClaudioDJ…"
+  swiftc -O "$SRC" -o "$BIN" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$DIR/src/Info.plist"
+}
+# Läuft nur, wenn die PID noch existiert UND wirklich ClaudioDJ ist (nach Absturz/Neustart kann die PID jemand anderem gehören)
+pid() {
+  local p; p="$(cat "$PIDF" 2>/dev/null)"
+  [ -n "$p" ] && kill -0 "$p" 2>/dev/null && [ "$(ps -p "$p" -o comm= 2>/dev/null | xargs basename 2>/dev/null)" = ClaudioDJ ] && echo "$p"
+}
+running() { [ -n "$(pid)" ]; }
+ensure_built() { if [ ! -x "$BIN" ] || [ "$SRC" -nt "$BIN" ] || [ "$DIR/src/Info.plist" -nt "$BIN" ]; then build || exit 1; fi; }
+stop() {
+  local p; p="$(pid)"
+  if [ -n "$p" ]; then kill "$p" 2>/dev/null; for _ in 1 2 3 4 5 6 7 8 9 10; do running || break; sleep 0.1; done; fi
+  rm -f "$PIDF"
+}
+agent_loaded() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
+
+mkdir -p "$STATE"
+case "${1:-start}" in
+  start)   if running; then echo "🎧 Claudio DJ läuft schon."; exit 0; fi
+           ensure_built
+           nohup "$BIN" >/dev/null 2>&1 &
+           echo "🎧 Claudio DJ gestartet. Er erscheint, sobald Spotify spielt." ;;
+  demo)    stop; ensure_built; nohup "$BIN" --demo >/dev/null 2>&1 &
+           echo "🎧 Demo läuft (ohne Spotify). Beenden: $0 stop" ;;
+  stop)    stop; echo "👋 Claudio DJ gestoppt." ;;
+  restart) stop; "$0" start ;;
+  status)  if running; then echo "läuft (PID $(pid))"; else echo "läuft nicht"; fi
+           [ -f "$AGENT" ] && echo "Autostart: an" || echo "Autostart: aus" ;;
+  build)   if running; then echo "Läuft gerade – zuerst: $0 stop"; exit 1; fi; build ;;
+  auto)
+    case "$2" in
+      on)  stop; ensure_built; mkdir -p "$(dirname "$AGENT")"
+           cat > "$AGENT" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>$BIN</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
+</dict>
+</plist>
+PLIST
+           agent_loaded && launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
+           launchctl bootstrap "$DOMAIN" "$AGENT" 2>/dev/null
+           for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do running && break; sleep 0.1; done
+           if agent_loaded && running; then
+             echo "✅ Autostart an: Claudio DJ wartet ab jetzt (und nach jeder Anmeldung) im Hintergrund auf Spotify."
+           else
+             echo "❌ Autostart konnte nicht eingerichtet werden (launchctl print $DOMAIN/$LABEL zeigt Details)."; exit 1
+           fi ;;
+      off) agent_loaded && launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null
+           rm -f "$AGENT"; stop; echo "Autostart aus (Claudio DJ gestoppt)." ;;
+      *)   [ -f "$AGENT" ] && echo "Autostart: an" || echo "Autostart: aus" ;;
+    esac ;;
+  *) echo "Benutzung: claudio-dj start | stop | restart | status | demo | build | auto on|off"; exit 1 ;;
+esac
