@@ -1537,8 +1537,11 @@ final class DJ: NSObject, NSApplicationDelegate {
             let under = wb.minY - btnSize.height - 6                    // Reihe unter der Worker-Leiste, rechtsbündig
             inStrip = under >= sc.frame.minY ? NSRect(x: wb.maxX - bw, y: under, width: bw, height: btnSize.height)
                                              : NSRect(x: wb.minX - 8 - bw, y: wb.minY, width: bw, height: btnSize.height)
-        } else if mode == "edge" {                                       // rechts am Rand über dem Dock, links neben der Worker-Leiste
-            let ww = workerOn(sc).map { ["bottom", "dock"].contains($0.edge) ? $0.width + 8 : 0 } ?? 0
+        } else if mode == "edge" {
+            // rechts am Rand, in einer Reihe links neben der Worker-Leiste
+            // Worker im Streifen-Modus ohne Dock-Streifen steht wie "bottom" unten rechts
+            let ww = workerOn(sc).map { ["bottom", "dock"].contains($0.edge) || ($0.edge == "strip" && strip < btnSize.height + 4)
+                                        ? $0.width + 8 : 0 } ?? 0
             let b = NSRect(x: vf.maxX - 12 - ww - bw, y: vf.minY + edgeGap, width: bw, height: btnSize.height)
             try? FileManager.default.removeItem(atPath: stripFlagFile)       // Knöpfe nicht unter der Worker-Leiste: Worker wieder mittig
             var dj = NSRect(x: winX, y: vf.minY + edgeGap, width: size.width, height: size.height)
